@@ -50,6 +50,27 @@ GROUPS = {
     "Proxy_IP": ("ip/cdn", "ip/ai", "ip/stream", "ip/telegram", "ip/download"),
 }
 
+def drop_suffix_covered(merged: dict) -> int:
+    """剔除已被同组 domain_suffix 覆盖的精确域名。
+
+    sing-box 与 v2fly 都会在加载时做这层去重，若不在源头处理，
+    「源条目数」和「产物条目数」的差距会随分组变大而超出复查阈值。
+    """
+    suffixes = set(merged["domain_suffix"])
+    if not suffixes or not merged["domain"]:
+        return 0
+    kept = {}
+    removed = 0
+    for key, value in merged["domain"].items():
+        labels = key.split(".")
+        if any(".".join(labels[i:]) in suffixes for i in range(len(labels))):
+            removed += 1
+            continue
+        kept[key] = value
+    merged["domain"] = kept
+    return removed
+
+
 RULE_KEYS = ("domain", "domain_suffix", "domain_keyword", "ip_cidr")
 WATERMARK = "skk.moe"
 TIMEOUT = 90
@@ -124,6 +145,7 @@ def main() -> int:
     dropped_map = {}
     for name, sources in GROUPS.items():
         built[name], dropped_map[name] = build_group(sources, cache)
+        drop_suffix_covered(built[name])
 
     # 域名组里附带的 ip_cidr 并入同名 _IP 组，避免 geoip 里出现与域名组同名的 code
     moved = []
