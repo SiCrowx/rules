@@ -5,9 +5,9 @@
   python3 scripts/build_dat.py export --out <dir>   生成 <dir>/geosite/* 与 <dir>/geoip/*.txt 及 geoip 配置
   python3 scripts/build_dat.py verify --dir <dir>   解析 <dir>/geosite.dat 与 <dir>/geoip.dat，打印每个 code 的条目数
 
-code 直接沿用 rules/ 下的文件名，不做大小写或分隔符转换。
-
-注意：v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
+code 由 rules/ 的文件名映射而来（v2fly 只接受小写与连字符）：
+  Advertising -> advertising，Advertising_Drop -> advertising-drop
+另外 v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
 构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
 """
 
@@ -35,6 +35,11 @@ def load_rule(path: Path) -> dict:
     if len(rules) != 1:
         raise SystemExit(f"{path.name}: 预期单个 rule 对象，实际 {len(rules)}")
     return rules[0]
+
+
+def canonical(code: str) -> str:
+    """v2fly 的 list 名只接受小写与连字符，这里把 rules/ 的文件名映射过去。"""
+    return code.lower().replace("_", "-")
 
 
 def valid_domain(value: str) -> bool:
@@ -78,7 +83,7 @@ def export(out_dir: Path) -> int:
     dropped_total = 0
 
     for path in sorted(RULES.glob("*.json")):
-        code = path.stem
+        code = canonical(path.stem)
         rule = load_rule(path)
 
         lines = []
@@ -103,7 +108,7 @@ def export(out_dir: Path) -> int:
             (site_dir / code).write_text("\n".join(lines) + "\n", encoding="utf-8")
             site_codes.append(code)
             note = f"，跳过 {len(skipped)} 条" if skipped else ""
-            print(f"geosite {code}: {len(lines):,} 条{note}")
+            print(f"geosite {code}: {len(lines):,} 条{note}   ({path.stem} -> {code})")
             for value in skipped[:3]:
                 print(f"    跳过: {value[:80]}")
             dropped_total += len(skipped)
@@ -112,7 +117,7 @@ def export(out_dir: Path) -> int:
         if cidrs:
             (ip_dir / f"{code}.txt").write_text("\n".join(cidrs) + "\n", encoding="utf-8")
             ip_codes.append(code)
-            print(f"geoip   {code}: {len(cidrs):,} 条")
+            print(f"geoip   {code}: {len(cidrs):,} 条   ({path.stem} -> {code})")
 
     if not site_codes:
         raise SystemExit("没有任何域名规则可导出")
@@ -235,9 +240,9 @@ def verify(target: Path) -> int:
         rule = load_rule(path)
         total = count_site_entries(rule)
         if total:
-            expected_site[path.stem] = total
+            expected_site[canonical(path.stem)] = total
         if rule.get("ip_cidr"):
-            expected_ip[path.stem] = len(rule["ip_cidr"])
+            expected_ip[canonical(path.stem)] = len(rule["ip_cidr"])
 
     site = parse_geosite(geosite_path)
     ip = parse_geoip(geoip_path)
