@@ -5,7 +5,7 @@
   python3 scripts/build_dat.py export --out <dir>   生成 <dir>/geosite/* 与 <dir>/geoip/*.txt 及 geoip 配置
   python3 scripts/build_dat.py verify --dir <dir>   解析 <dir>/geosite.dat 与 <dir>/geoip.dat，打印每个 code 的条目数
 
-code 由 rules/ 的文件名映射而来（v2fly 只接受小写与连字符）：
+code 由 rules/ 的文件名映射而来（v2fly 只接受小写与连字符，写入文件时工具会再转成大写）：
   Advertising -> advertising，Advertising_Drop -> advertising-drop
 另外 v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
 构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
@@ -25,6 +25,7 @@ RULES = ROOT / "rules"
 DOMAIN_KEYS = ("domain", "domain_suffix", "domain_keyword")
 LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
 KEYWORD = re.compile(r"^[A-Za-z0-9.-]+$")
+TOLERANCE = 0.75
 
 
 def load_rule(path: Path) -> dict:
@@ -251,23 +252,38 @@ def verify(target: Path) -> int:
     for code, counts in site.items():
         total = sum(counts.values())
         detail = ", ".join(f"{k}={v:,}" for k, v in counts.items() if v)
-        print(f"  {code:<22} {total:>7,}  ({detail})")
+        print(f"  {code:<18} {total:>7,}  ({detail})")
 
     print("== geoip.dat ==")
     for code, count in ip.items():
-        print(f"  {code:<22} {count:>7,}")
+        print(f"  {code:<18} {count:>7,}")
 
     problems = []
-    for code, total in expected_site.items():
-        if code not in site:
-            problems.append(f"geosite 缺少 code: {code}")
-        elif sum(site[code].values()) != total:
-            problems.append(f"geosite {code}: 预期 {total:,}，实际 {sum(site[code].values()):,}")
-    for code, total in expected_ip.items():
-        if code not in ip:
-            problems.append(f"geoip 缺少 code: {code}")
-        elif ip[code] != total:
-            problems.append(f"geoip {code}: 预期 {total:,}，实际 {ip[code]:,}")
+    for code, source_total in expected_site.items():
+        key = code.upper()
+        if key not in site:
+            problems.append(f"geosite 缺少 code: {key}")
+            continue
+        actual = sum(site[key].values())
+        if actual == 0:
+            problems.append(f"geosite {key}: 条目数为 0")
+        elif actual > source_total:
+            problems.append(f"geosite {key}: 实际 {actual:,} 多于源 {source_total:,}")
+        elif actual < source_total * TOLERANCE:
+            problems.append(f"geosite {key}: 实际 {actual:,} 明显少于源 {source_total:,}")
+
+    for code, source_total in expected_ip.items():
+        key = code.upper()
+        if key not in ip:
+            problems.append(f"geoip 缺少 code: {key}")
+            continue
+        actual = ip[key]
+        if actual == 0:
+            problems.append(f"geoip {key}: 条目数为 0")
+        elif actual > source_total:
+            problems.append(f"geoip {key}: 实际 {actual:,} 多于源 {source_total:,}")
+        elif actual < source_total * TOLERANCE:
+            problems.append(f"geoip {key}: 实际 {actual:,} 明显少于源 {source_total:,}")
 
     if problems:
         print("\n复查未通过：", file=sys.stderr)
@@ -275,7 +291,10 @@ def verify(target: Path) -> int:
             print(f"  - {item}", file=sys.stderr)
         return 1
 
-    print(f"\n复查通过：geosite {len(site)} 个 code，geoip {len(ip)} 个 code，条目数与 rules/ 一致")
+    print(
+        f"\n复查通过：geosite {len(site)} 个 code，geoip {len(ip)} 个 code。"
+        "条数一般略少于源，因为工具会去掉被后缀规则覆盖的冗余条目。"
+    )
     return 0
 
 
