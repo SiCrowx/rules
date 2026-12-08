@@ -2,6 +2,7 @@
 """从 ruleset.skk.moe 拉取规则，按分组合并成 sing-box 规则集，输出到 rules/。
 
 每个输出文件是 sing-box 源格式（version 3），由工作流再编译成 .srs。
+分五类：ads（拦截）/ cn（大陆直连）/ lan（局域网）/ direct（强制直连）/ proxy（海外）。
 上游在每份规则里塞了 skk.moe 水印条目，这里统一剔除。
 域名组里附带的 ip_cidr 会并入同名 _IP 组。
 """
@@ -17,22 +18,36 @@ BASE = "https://ruleset.skk.moe/sing-box"
 OUTPUT_DIR = ROOT / "rules"
 
 GROUPS = {
+    # ── ads：拦截 ─────────────────────────────────────────────────────────
     "Advertising": (
         "domainset/reject",
         "domainset/reject_extra",
         "domainset/reject_phishing",
-        "non_ip/reject-url-regex",
         "non_ip/reject",
     ),
     "Advertising_Drop": ("non_ip/reject-drop",),
     "Advertising_No_Drop": ("non_ip/reject-no-drop",),
-    "Global": ("domainset/cdn", "non_ip/cdn", "non_ip/global"),
-    "Lan": ("non_ip/lan", "non_ip/direct"),
-    "MainLand": ("non_ip/domestic", "non_ip/domestic_cdn"),
-    "Global_IP": ("ip/cdn",),
-    "MainLand_IP": ("ip/china_ip", "ip/china_ip_ipv6", "ip/domestic"),
-    "Lan_IP": ("ip/lan",),
     "Advertising_IP": ("ip/reject",),
+    # ── cn：大陆直连 ──────────────────────────────────────────────────────
+    "MainLand": ("non_ip/domestic", "non_ip/domestic_cdn"),
+    "MainLand_IP": ("ip/china_ip", "ip/china_ip_ipv6", "ip/domestic"),
+    # ── lan：局域网 ───────────────────────────────────────────────────────
+    "Lan": ("non_ip/lan",),
+    "Lan_IP": ("ip/lan",),
+    # ── direct：无论在哪都直连（PT 站 / 热点认证 / 国内 MS CDN）──────────
+    "Direct": ("non_ip/direct", "non_ip/microsoft_cdn"),
+    # ── proxy：其余海外 ───────────────────────────────────────────────────
+    "Proxy": (
+        "domainset/cdn",
+        "domainset/download",
+        "non_ip/cdn",
+        "non_ip/global",
+        "non_ip/ai",
+        "non_ip/microsoft",
+        "non_ip/stream",
+        "non_ip/telegram",
+    ),
+    "Proxy_IP": ("ip/cdn", "ip/ai", "ip/stream", "ip/telegram", "ip/download"),
 }
 
 RULE_KEYS = ("domain", "domain_suffix", "domain_keyword", "ip_cidr")
