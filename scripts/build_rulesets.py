@@ -3,6 +3,7 @@
 
 每个输出文件是 sing-box 源格式（version 3），由工作流再编译成 .srs。
 上游在每份规则里塞了 skk.moe 水印条目，这里统一剔除。
+域名组里附带的 ip_cidr 会并入同名 _IP 组。
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def fetch(path: str) -> dict:
     raise SystemExit(f"下载失败 {url}: {last_error}")
 
 
-def collect(payload: dict, path: str) -> dict[str, list[str]]:
+def collect(payload: dict, path: str) -> dict:
     version = payload.get("version")
     if version not in (2, 3):
         raise SystemExit(f"{path}: 不支持的 ruleset version={version}")
@@ -65,7 +66,7 @@ def collect(payload: dict, path: str) -> dict[str, list[str]]:
     if not isinstance(rules, list):
         raise SystemExit(f"{path}: rules 字段不是数组")
 
-    buckets: dict[str, list[str]] = {key: [] for key in RULE_KEYS}
+    buckets = {key: [] for key in RULE_KEYS}
     for rule in rules:
         if not isinstance(rule, dict):
             continue
@@ -81,26 +82,52 @@ def collect(payload: dict, path: str) -> dict[str, list[str]]:
     return buckets
 
 
+def build_group(sources, cache: dict):
+    merged = {key: {} for key in RULE_KEYS}
+    dropped = 0
+
+    for path in sources:
+        if path not in cache:
+            cache[path] = fetch(path)
+        for key, values in collect(cache[path], path).items():
+            bucket = merged[key]
+            for value in values:
+                if WATERMARK in value.lower():
+                    dropped += 1
+                    continue
+                bucket.setdefault(value.lower(), value)
+
+    return merged, dropped
+
+
 def main() -> int:
     cache = {}
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     changed = []
 
+    built = {}
+    dropped_map = {}
     for name, sources in GROUPS.items():
-        merged = {key: {} for key in RULE_KEYS}
-        dropped = 0
+        built[name], dropped_map[name] = build_group(sources, cache)
 
-        for path in sources:
-            if path not in cache:
-                cache[path] = fetch(path)
-            for key, values in collect(cache[path], path).items():
-                bucket = merged[key]
-                for value in values:
-                    if WATERMARK in value.lower():
-                        dropped += 1
-                        continue
-                    bucket.setdefault(value.lower(), value)
+    # 域名组里附带的 ip_cidr 并入同名 _IP 组，避免 geoip 里出现与域名组同名的 code
+    moved = []
+    for name in list(built):
+        if name.endswith("_IP"):
+            continue
+        counterpart = f"{name}_IP"
+        if counterpart not in built:
+            continue
+        cidrs = built[name]["ip_cidr"]
+        if not cidrs:
+            continue
+        target = built[counterpart]["ip_cidr"]
+        for key, value in cidrs.items():
+            target.setdefault(key, value)
+        built[name]["ip_cidr"] = {}
+        moved.append(f"{name} -> {counterpart} ({len(cidrs)} 条)")
 
+    for name, merged in built.items():
         rule = {}
         summary = []
         for key in RULE_KEYS:
@@ -116,7 +143,12 @@ def main() -> int:
             target.write_text(text, encoding="utf-8")
             changed.append(target.name)
 
-        print(f"{name}.json  ({', '.join(summary)})  dropped={dropped}")
+        dropped = dropped_map[name]
+        note = f"  dropped={dropped}" if dropped else ""
+        print(f"{name}.json  ({', '.join(summary)}){note}")
+
+    for item in moved:
+        print(f"ip_cidr 已并入: {item}")
 
     if changed:
         print(f"updated {len(changed)} file(s): {', '.join(changed)}")
