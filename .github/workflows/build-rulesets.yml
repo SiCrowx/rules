@@ -118,5 +118,18 @@ jobs:
             echo "no changes"
           else
             git commit -m "Update rule sets (sing-box ${SING_BOX_BUILD}) [skip ci]"
-            git push
+            # 定时任务与手动推送撞车时远端可能已前进，rebase 后重试，
+            # 避免 "! [rejected] main -> main (fetch first)" 直接失败。
+            for attempt in 1 2 3; do
+              if git push; then
+                echo "pushed (attempt ${attempt})"
+                break
+              fi
+              if [ "${attempt}" = "3" ]; then
+                echo "::error::推送失败，已重试 3 次"
+                exit 1
+              fi
+              echo "推送被拒，rebase 后重试…"
+              git pull --rebase --autostash
+            done
           fi
