@@ -5,8 +5,8 @@
   python3 scripts/build_dat.py export --out <dir>   生成 <dir>/geosite/* 与 <dir>/geoip/*.txt 及 geoip 配置
   python3 scripts/build_dat.py verify --dir <dir>   解析 <dir>/geosite.dat 与 <dir>/geoip.dat，打印每个 code 的条目数
 
-code 由 rules/ 的文件名映射而来（v2fly 只接受小写与连字符，写入文件时工具会再转成大写）：
-  Advertising -> advertising，Advertising_Drop -> advertising-drop
+rules/ 里的文件名已经是小写连字符（advertising / advertising-drop / proxy-ip …），
+与 v2fly 的 code 完全一致；canonical() 只做兜底归一化。
 另外 v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
 构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
 """
@@ -39,7 +39,7 @@ def load_rule(path: Path) -> dict:
 
 
 def canonical(code: str) -> str:
-    """v2fly 的 list 名只接受小写与连字符，这里把 rules/ 的文件名映射过去。"""
+    """v2fly 的 list 名只接受小写与连字符；文件名已符合，这里只做兜底归一化。"""
     return code.lower().replace("_", "-")
 
 
