@@ -20,10 +20,6 @@ concurrency:
   group: build-rulesets
   cancel-in-progress: false
 
-env:
-  # 钉死版本：.srs 是二进制格式，编译工具换代会让产物字节变化
-  SING_BOX_VERSION: "1.14.8"
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,17 +32,33 @@ jobs:
       - name: Build rule sets from upstream
         run: python3 scripts/build_rulesets.py
 
-      - name: Install sing-box
+      # 取上游最新一次发布（含 alpha / beta 预发布），不钉版本。
+      # 用 GITHUB_TOKEN 调用 API，避免共享出口 IP 撞上 60 次/小时的匿名限流。
+      - name: Install latest sing-box
+        id: singbox
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          version="${SING_BOX_VERSION}"
+          tag="$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=1" \
+            | jq -r '[.[] | select(.draft | not)][0].tag_name')"
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            echo "::error::无法获取上游最新版本"
+            exit 1
+          fi
+          version="${tag#v}"
           archive="sing-box-${version}-linux-amd64.tar.gz"
-          url="https://github.com/SagerNet/sing-box/releases/download/v${version}/${archive}"
-          curl -fsSL --retry 3 --retry-delay 2 -o "/tmp/$archive" "$url"
+          url="https://github.com/SagerNet/sing-box/releases/download/${tag}/${archive}"
+          echo "upstream tag: $tag"
+          curl -fsSL --retry 3 --retry-delay 3 -o "/tmp/$archive" "$url"
           tar -xzf "/tmp/$archive" -C /tmp
           sudo install -m 0755 "/tmp/sing-box-${version}-linux-amd64/sing-box" /usr/local/bin/sing-box
           sing-box version
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Compile rule sets
         shell: bash
@@ -64,6 +76,8 @@ jobs:
 
       - name: Commit rule sets
         shell: bash
+        env:
+          SING_BOX_BUILD: ${{ steps.singbox.outputs.version }}
         run: |
           set -euo pipefail
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
@@ -72,6 +86,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "no changes"
           else
-            git commit -m "Update rule sets [skip ci]"
+            git commit -m "Update rule sets (sing-box ${SING_BOX_BUILD}) [skip ci]"
             git push
           fi
