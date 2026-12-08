@@ -1,0 +1,47 @@
+name: Fetch Advertising rule set
+
+on:
+  schedule:
+    # 每天 03:20 UTC（北京时间 11:20）拉一次上游
+    - cron: "20 3 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/fetch_advertising.py"
+      - ".github/workflows/fetch-advertising.yml"
+
+permissions:
+  contents: write
+
+# 避免定时任务与手动触发同时运行，各自 push 时互相顶掉
+concurrency:
+  group: fetch-advertising
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch and merge rule sets
+        run: python3 scripts/fetch_advertising.py
+
+      - name: Commit Advertising.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add Advertising.json
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "Update Advertising.json [skip ci]"
+            git push
+          fi
