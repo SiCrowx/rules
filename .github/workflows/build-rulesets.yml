@@ -10,6 +10,7 @@ on:
       - main
     paths:
       - "scripts/build_rulesets.py"
+      - "scripts/build_dat.py"
       - ".github/workflows/build-rulesets.yml"
 
 permissions:
@@ -23,7 +24,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -74,6 +75,36 @@ jobs:
             echo "compiled sing-box/${name}.srs"
           done
 
+      # 导出 v2fly 的文本输入：geosite 用 full:/domain:/keyword:，geoip 用纯 CIDR
+      - name: Export v2fly text input
+        run: python3 scripts/build_dat.py export --out "$RUNNER_TEMP/dat"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+
+      - name: Build v2fly dat files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p honk
+
+          go install github.com/v2fly/geoip@latest
+          "$(go env GOPATH)/bin/geoip" -c "$RUNNER_TEMP/dat/geoip-config.json"
+          cp "$RUNNER_TEMP/dat/geoip.dat" honk/geoip.dat
+
+          git clone --depth 1 https://github.com/v2fly/domain-list-community "$RUNNER_TEMP/dlc"
+          cd "$RUNNER_TEMP/dlc"
+          go run ./ --datapath="$RUNNER_TEMP/dat/geosite"
+          cp dlc.dat "$GITHUB_WORKSPACE/honk/geosite.dat"
+
+          ls -l "$GITHUB_WORKSPACE/honk"
+
+      # 解析生成的 .dat，逐 code 比对条目数；不一致直接失败
+      - name: Verify dat files
+        run: python3 scripts/build_dat.py verify --dir honk
+
       - name: Commit rule sets
         shell: bash
         env:
@@ -82,7 +113,7 @@ jobs:
           set -euo pipefail
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add -A rules sing-box
+          git add -A rules sing-box honk
           if git diff --cached --quiet; then
             echo "no changes"
           else
