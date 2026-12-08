@@ -9,10 +9,6 @@ on:
       - "scripts/sync_rules.py"
       - "rules/*.list"
       - "rules/**/*.list"
-      - "surge/*.list"
-      - "surge/**/*.list"
-      - "surfboard/*.list"
-      - "surfboard/**/*.list"
       - "sing-box/**/*.json"
   pull_request:
     branches:
@@ -22,10 +18,6 @@ on:
       - "scripts/sync_rules.py"
       - "rules/*.list"
       - "rules/**/*.list"
-      - "surge/*.list"
-      - "surge/**/*.list"
-      - "surfboard/*.list"
-      - "surfboard/**/*.list"
       - "sing-box/**/*.json"
   workflow_dispatch:
 
@@ -90,7 +82,7 @@ jobs:
           set -euo pipefail
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add rules surge surfboard sing-box
+          git add rules sing-box
           if git diff --cached --quiet; then
             echo "No synchronized changes to commit"
           else
