@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""从 ruleset.skk.moe 拉取规则，按分组合并成 sing-box 规则集，输出到 rules/。
+
+每个输出文件是 sing-box 源格式（version 3），由工作流再编译成 .srs。
+上游在每份规则里塞了 skk.moe 水印条目，这里统一剔除。
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "https://ruleset.skk.moe/sing-box"
+OUTPUT_DIR = ROOT / "rules"
+
+GROUPS = {
+    "Advertising": (
+        "domainset/reject",
+        "domainset/reject_extra",
+        "domainset/reject_phishing",
+        "non_ip/reject-url-regex",
+        "non_ip/reject",
+    ),
+    "Advertising_Drop": ("non_ip/reject-drop",),
+    "Advertising_No_Drop": ("non_ip/reject-no-drop",),
+    "Global": ("domainset/cdn", "non_ip/cdn", "non_ip/global"),
+    "Lan": ("non_ip/lan", "non_ip/direct"),
+    "MainLand": ("non_ip/domestic", "non_ip/domestic_cdn"),
+    "Global_IP": ("ip/cdn",),
+    "MainLand_IP": ("ip/china_ip", "ip/china_ip_ipv6", "ip/domestic"),
+    "Lan_IP": ("ip/lan",),
+    "Advertising_IP": ("ip/reject",),
+}
+
+RULE_KEYS = ("domain", "domain_suffix", "domain_keyword", "ip_cidr")
+WATERMARK = "skk.moe"
+TIMEOUT = 90
+RETRIES = 3
+
+
+def fetch(path: str) -> dict:
+    url = f"{BASE}/{path}.json"
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "sing-box-rules-build/1.0"},
+    )
+    last_error: Exception | None = None
+    for _ in range(RETRIES):
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001 - 重试后仍失败才报错
+            last_error = exc
+    raise SystemExit(f"下载失败 {url}: {last_error}")
+
+
+def collect(payload: dict, path: str) -> dict[str, list[str]]:
+    version = payload.get("version")
+    if version not in (2, 3):
+        raise SystemExit(f"{path}: 不支持的 ruleset version={version}")
+
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        raise SystemExit(f"{path}: rules 字段不是数组")
+
+    buckets: dict[str, list[str]] = {key: [] for key in RULE_KEYS}
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        for key in RULE_KEYS:
+            values = rule.get(key)
+            if isinstance(values, str):
+                values = [values]
+            if not isinstance(values, list):
+                continue
+            for value in values:
+                if isinstance(value, str) and value:
+                    buckets[key].append(value)
+    return buckets
+
+
+def main() -> int:
+    cache = {}
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    changed = []
+
+    for name, sources in GROUPS.items():
+        merged = {key: {} for key in RULE_KEYS}
+        dropped = 0
+
+        for path in sources:
+            if path not in cache:
+                cache[path] = fetch(path)
+            for key, values in collect(cache[path], path).items():
+                bucket = merged[key]
+                for value in values:
+                    if WATERMARK in value.lower():
+                        dropped += 1
+                        continue
+                    bucket.setdefault(value.lower(), value)
+
+        rule = {}
+        summary = []
+        for key in RULE_KEYS:
+            values = sorted(merged[key].values())
+            if values:
+                rule[key] = values
+                summary.append(f"{key}={len(values):,}")
+
+        text = json.dumps({"version": 3, "rules": [rule]}, ensure_ascii=False, indent=2) + "\n"
+        target = OUTPUT_DIR / f"{name}.json"
+        previous = target.read_text(encoding="utf-8") if target.exists() else ""
+        if previous != text:
+            target.write_text(text, encoding="utf-8")
+            changed.append(target.name)
+
+        print(f"{name}.json  ({', '.join(summary)})  dropped={dropped}")
+
+    if changed:
+        print(f"updated {len(changed)} file(s): {', '.join(changed)}")
+    else:
+        print("no changes")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
