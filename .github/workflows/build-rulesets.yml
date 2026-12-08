@@ -2,8 +2,8 @@ name: Build rule sets
 
 on:
   schedule:
-    # 每天 03:20 UTC（北京时间 11:20）拉一次上游
-    - cron: "20 3 * * *"
+    # 每天 16:00 UTC = 北京时间次日 00:00 拉一次上游
+    - cron: "0 16 * * *"
   workflow_dispatch:
   push:
     branches:
