@@ -7,7 +7,7 @@
 
 code 直接沿用 rules/ 下的文件名，不做大小写或分隔符转换。
 
-注意：v2fly 的域名校验比 sing-box 严格（例如含下划线的域名会被判定为非法并使整个
+注意：v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
 构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
 """
 
@@ -24,6 +24,7 @@ RULES = ROOT / "rules"
 
 DOMAIN_KEYS = ("domain", "domain_suffix", "domain_keyword")
 LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
+KEYWORD = re.compile(r"^[A-Za-z0-9.-]+$")
 
 
 def load_rule(path: Path) -> dict:
@@ -50,7 +51,9 @@ def valid_domain(value: str) -> bool:
 
 def valid_keyword(value: str) -> bool:
     text = value.strip()
-    return bool(text) and text == value and not any(ch.isspace() for ch in text)
+    if not text or text != value:
+        return False
+    return bool(KEYWORD.match(text))
 
 
 def count_site_entries(rule: dict) -> int:
@@ -138,7 +141,7 @@ def export(out_dir: Path) -> int:
     )
     print(f"已生成配置 {out_dir / 'geoip-config.json'}")
     if dropped_total:
-        print(f"共跳过 {dropped_total} 条 v2fly 不接受的域名")
+        print(f"共跳过 {dropped_total} 条 v2fly 不接受的值")
     return 0
 
 
