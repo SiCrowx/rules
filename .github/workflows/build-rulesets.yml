@@ -1,0 +1,73 @@
+name: Build rule sets
+
+on:
+  schedule:
+    # 每天 03:20 UTC（北京时间 11:20）拉一次上游
+    - cron: "20 3 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/build_rulesets.py"
+      - ".github/workflows/build-rulesets.yml"
+
+permissions:
+  contents: write
+
+# 避免定时与手动触发同时运行，各自 push 时互相顶掉
+concurrency:
+  group: build-rulesets
+  cancel-in-progress: false
+
+env:
+  # 钉死版本：.srs 是二进制格式，编译工具换代会让产物字节变化
+  SING_BOX_VERSION: "1.14.8"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build rule sets from upstream
+        run: python3 scripts/build_rulesets.py
+
+      - name: Install sing-box
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${SING_BOX_VERSION}"
+          archive="sing-box-${version}-linux-amd64.tar.gz"
+          url="https://github.com/SagerNet/sing-box/releases/download/v${version}/${archive}"
+          curl -fsSL --retry 3 --retry-delay 2 -o "/tmp/$archive" "$url"
+          tar -xzf "/tmp/$archive" -C /tmp
+          sudo install -m 0755 "/tmp/sing-box-${version}-linux-amd64/sing-box" /usr/local/bin/sing-box
+          sing-box version
+
+      - name: Compile rule sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for json_file in rules/*.json; do
+            sing-box rule-set compile --output "${json_file%.json}.srs" "$json_file"
+            echo "compiled ${json_file%.json}.srs"
+          done
+
+      - name: Commit rule sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add rules
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "Update rule sets [skip ci]"
+            git push
+          fi
