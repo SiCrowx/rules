@@ -5,8 +5,8 @@
   python3 scripts/build_dat.py export --out <dir>   生成 <dir>/geosite/* 与 <dir>/geoip/*.txt 及 geoip 配置
   python3 scripts/build_dat.py verify --dir <dir>   解析 <dir>/geosite.dat 与 <dir>/geoip.dat，打印每个 code 的条目数
 
-rules/ 里的文件名已经是小写连字符（advertising / advertising-drop / proxy-ip …），
-与 v2fly 的 code 完全一致；canonical() 只做兜底归一化。
+code 由 rules/ 的文件名映射而来（v2fly 只接受小写与连字符，写入文件时工具会再转成大写）：
+  Advertising -> advertising，Advertising_Drop -> advertising-drop
 另外 v2fly 的校验比 sing-box 严格（含下划线的域名或关键词会被判定为非法并使整个
 构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
 """
@@ -39,7 +39,7 @@ def load_rule(path: Path) -> dict:
 
 
 def canonical(code: str) -> str:
-    """v2fly 的 list 名只接受小写与连字符；文件名已符合，这里只做兜底归一化。"""
+    """v2fly 的 list 名只接受小写与连字符，这里把 rules/ 的文件名映射过去。"""
     return code.lower().replace("_", "-")
 
 
@@ -78,6 +78,11 @@ def export(out_dir: Path) -> int:
     ip_dir = out_dir / "geoip"
     site_dir.mkdir(parents=True, exist_ok=True)
     ip_dir.mkdir(parents=True, exist_ok=True)
+    # 清掉上一次的残留：否则旧的 <code> 文件会被 dlc / geoip 一起吃进去，
+    # 生成多余的 code，而复查只验证"预期的在不在"，发现不了多出来的。
+    for stale in (*site_dir.iterdir(), *ip_dir.iterdir()):
+        if stale.is_file():
+            stale.unlink()
 
     site_codes = []
     ip_codes = []
@@ -259,6 +264,17 @@ def verify(target: Path) -> int:
         print(f"  {code:<18} {count:>7,}")
 
     problems = []
+
+    # 反向检查：产物里不该出现源目录没有的 code
+    expected_site_codes = {code.upper() for code in expected_site}
+    for code in site:
+        if code not in expected_site_codes:
+            problems.append(f"geosite 多出 code: {code}（源目录里没有对应文件）")
+    expected_ip_codes = {code.upper() for code in expected_ip}
+    for code in ip:
+        if code not in expected_ip_codes:
+            problems.append(f"geoip 多出 code: {code}（源目录里没有对应文件）")
+
     for code, source_total in expected_site.items():
         key = code.upper()
         if key not in site:
@@ -293,7 +309,7 @@ def verify(target: Path) -> int:
 
     print(
         f"\n复查通过：geosite {len(site)} 个 code，geoip {len(ip)} 个 code。"
-        "条数一般略少于源，因为工具会去掉被后缀规则覆盖的冗余条目。"
+        "源与产物的差异只应来自 v2fly 不接受的值（导出时会打印跳过数）。"
     )
     return 0
 
