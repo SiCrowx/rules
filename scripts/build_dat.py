@@ -6,12 +6,16 @@
   python3 scripts/build_dat.py verify --dir <dir>   解析 <dir>/geosite.dat 与 <dir>/geoip.dat，打印每个 code 的条目数
 
 code 直接沿用 rules/ 下的文件名，不做大小写或分隔符转换。
+
+注意：v2fly 的域名校验比 sing-box 严格（例如含下划线的域名会被判定为非法并使整个
+构建中止），因此导出前会过滤，并在日志里报告跳过的数量。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "rules"
 
 DOMAIN_KEYS = ("domain", "domain_suffix", "domain_keyword")
+LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
 
 
 def load_rule(path: Path) -> dict:
@@ -31,6 +36,34 @@ def load_rule(path: Path) -> dict:
     return rules[0]
 
 
+def valid_domain(value: str) -> bool:
+    text = value.strip()
+    if not text or len(text) > 253:
+        return False
+    if text.startswith(".") or text.endswith(".") or ".." in text:
+        return False
+    for label in text.split("."):
+        if len(label) > 63 or not LABEL.match(label):
+            return False
+    return True
+
+
+def valid_keyword(value: str) -> bool:
+    text = value.strip()
+    return bool(text) and text == value and not any(ch.isspace() for ch in text)
+
+
+def count_site_entries(rule: dict) -> int:
+    total = 0
+    for value in rule.get("domain", []) or []:
+        total += 1 if valid_domain(value) else 0
+    for value in rule.get("domain_suffix", []) or []:
+        total += 1 if valid_domain(value) else 0
+    for value in rule.get("domain_keyword", []) or []:
+        total += 1 if valid_keyword(value) else 0
+    return total
+
+
 def export(out_dir: Path) -> int:
     site_dir = out_dir / "geosite"
     ip_dir = out_dir / "geoip"
@@ -39,22 +72,38 @@ def export(out_dir: Path) -> int:
 
     site_codes = []
     ip_codes = []
+    dropped_total = 0
 
     for path in sorted(RULES.glob("*.json")):
         code = path.stem
         rule = load_rule(path)
 
         lines = []
+        skipped = []
         for value in rule.get("domain", []) or []:
-            lines.append(f"full:{value}")
+            if valid_domain(value):
+                lines.append(f"full:{value}")
+            else:
+                skipped.append(value)
         for value in rule.get("domain_suffix", []) or []:
-            lines.append(f"domain:{value}")
+            if valid_domain(value):
+                lines.append(f"domain:{value}")
+            else:
+                skipped.append(value)
         for value in rule.get("domain_keyword", []) or []:
-            lines.append(f"keyword:{value}")
+            if valid_keyword(value):
+                lines.append(f"keyword:{value}")
+            else:
+                skipped.append(value)
+
         if lines:
             (site_dir / code).write_text("\n".join(lines) + "\n", encoding="utf-8")
             site_codes.append(code)
-            print(f"geosite {code}: {len(lines):,} 条")
+            note = f"，跳过 {len(skipped)} 条" if skipped else ""
+            print(f"geosite {code}: {len(lines):,} 条{note}")
+            for value in skipped[:3]:
+                print(f"    跳过: {value[:80]}")
+            dropped_total += len(skipped)
 
         cidrs = rule.get("ip_cidr", []) or []
         if cidrs:
@@ -88,6 +137,8 @@ def export(out_dir: Path) -> int:
         json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     print(f"已生成配置 {out_dir / 'geoip-config.json'}")
+    if dropped_total:
+        print(f"共跳过 {dropped_total} 条 v2fly 不接受的域名")
     return 0
 
 
@@ -179,7 +230,7 @@ def verify(target: Path) -> int:
     expected_ip = {}
     for path in sorted(RULES.glob("*.json")):
         rule = load_rule(path)
-        total = sum(len(rule.get(key, []) or []) for key in DOMAIN_KEYS)
+        total = count_site_entries(rule)
         if total:
             expected_site[path.stem] = total
         if rule.get("ip_cidr"):
