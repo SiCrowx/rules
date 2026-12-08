@@ -2,7 +2,7 @@
 """从 ruleset.skk.moe 拉取规则，按分组合并成 sing-box 规则集，输出到 rules/。
 
 每个输出文件是 sing-box 源格式（version 3），由工作流再编译成 .srs。
-分五类：ads（拦截）/ cn（大陆直连）/ lan（局域网）/ direct（强制直连）/ proxy（海外）。
+分五类：ads（拦截）/ cn（大陆直连）/ lan（局域网）/ direct（强制直连）/ global（海外）。
 上游在每份规则里塞了 skk.moe 水印条目，这里统一剔除。
 文件名一律小写连字符（advertising / mainland-ip / proxy …），与 v2fly 的 code 一致。
 域名组里附带的 ip_cidr 会并入同名 -ip 组。
@@ -37,8 +37,8 @@ GROUPS = {
     "lan-ip": ("ip/lan",),
     # ── direct：无论在哪都直连（PT 站 / 热点认证 / 国内 MS CDN）──────────
     "direct": ("non_ip/direct", "non_ip/microsoft_cdn"),
-    # ── proxy：其余海外 ───────────────────────────────────────────────────
-    "proxy": (
+    # ── global：其余海外 ──────────────────────────────────────────────────
+    "global": (
         "domainset/cdn",
         "domainset/download",
         "non_ip/cdn",
@@ -48,7 +48,7 @@ GROUPS = {
         "non_ip/stream",
         "non_ip/telegram",
     ),
-    "proxy-ip": ("ip/cdn", "ip/ai", "ip/stream", "ip/telegram", "ip/download"),
+    "global-ip": ("ip/cdn", "ip/ai", "ip/stream", "ip/telegram", "ip/download"),
 }
 
 # 域名组与它的 IP 组配对用的后缀，同时决定文件名（全小写、连字符）
