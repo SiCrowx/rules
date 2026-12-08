@@ -54,29 +54,50 @@ GROUPS = {
 # 域名组与它的 IP 组配对用的后缀，同时决定文件名（全小写、连字符）
 IP_SUFFIX = "-ip"
 
-def drop_suffix_covered(merged: dict) -> int:
-    """剔除已被同组 domain_suffix 覆盖的精确域名。
+def drop_subsumed(merged: dict) -> tuple[int, int]:
+    """去掉被同组更短规则覆盖的条目，返回 (删掉的后缀数, 删掉的精确域名数)。
 
-    sing-box 与 v2fly 都会在加载时做这层去重，若不在源头处理，
-    「源条目数」和「产物条目数」的差距会随分组变大而超出复查阈值。
+    两层：
+      1. ``domain_suffix`` 之间：短后缀优先保留，长后缀若被它覆盖则删除
+         （``c.hit.ua`` 被 ``hit.ua`` 覆盖）。
+      2. ``domain``（精确）若被任一后缀覆盖则删除。
+
+    sing-box 匹配时不会替我们做这层剔除，v2fly 会。在源头做掉，
+    两个产物（.srs / .dat）的条目数才一致，也少一批永远不会生效的冗余规则。
     """
-    suffixes = set(merged["domain_suffix"])
-    if not suffixes or not merged["domain"]:
-        return 0
-    kept = {}
-    removed = 0
-    for key, value in merged["domain"].items():
-        labels = key.split(".")
-        if any(".".join(labels[i:]) in suffixes for i in range(len(labels))):
-            removed += 1
-            continue
-        kept[key] = value
-    merged["domain"] = kept
-    return removed
+    suffixes = merged["domain_suffix"]
+    dropped_suffix = 0
+    if suffixes:
+        ordered = sorted(suffixes, key=lambda d: (d.count("."), len(d), d))
+        kept: dict[str, str] = {}
+        for value in ordered:
+            labels = value.split(".")
+            if any(".".join(labels[i:]) in kept for i in range(1, len(labels))):
+                dropped_suffix += 1
+                continue
+            kept[value] = suffixes[value]
+        merged["domain_suffix"] = kept
+        suffixes = kept
+
+    dropped_domain = 0
+    if merged["domain"]:
+        kept_domain: dict[str, str] = {}
+        for key, value in merged["domain"].items():
+            labels = key.split(".")
+            if any(".".join(labels[i:]) in suffixes for i in range(len(labels))):
+                dropped_domain += 1
+                continue
+            kept_domain[key] = value
+        merged["domain"] = kept_domain
+    return dropped_suffix, dropped_domain
 
 
 RULE_KEYS = ("domain", "domain_suffix", "domain_keyword", "ip_cidr")
-WATERMARK = "skk.moe"
+# 上游在每份规则里埋了水印，且有不止一种写法：
+#   1. 7h15.rul353t.1s.m4d3.by.sukk4w.skk.moe
+#   2. this_rule_set_is_made_by_sukkaw
+# 只要值里出现下面任一子串就丢弃。
+WATERMARKS = ("skk.moe", "sukk4w", "sukkaw")
 TIMEOUT = 90
 RETRIES = 3
 
@@ -132,7 +153,8 @@ def build_group(sources, cache: dict):
         for key, values in collect(cache[path], path).items():
             bucket = merged[key]
             for value in values:
-                if WATERMARK in value.lower():
+                lowered = value.lower()
+                if any(mark in lowered for mark in WATERMARKS):
                     dropped += 1
                     continue
                 bucket.setdefault(value.lower(), value)
@@ -147,9 +169,10 @@ def main() -> int:
 
     built = {}
     dropped_map = {}
+    subsumed_map = {}
     for name, sources in GROUPS.items():
         built[name], dropped_map[name] = build_group(sources, cache)
-        drop_suffix_covered(built[name])
+        subsumed_map[name] = drop_subsumed(built[name])
 
     # 域名组里附带的 ip_cidr 并入同名 -ip 组，避免 geoip 里出现与域名组同名的 code
     moved = []
@@ -185,7 +208,15 @@ def main() -> int:
             changed.append(target.name)
 
         dropped = dropped_map[name]
-        note = f"  dropped={dropped}" if dropped else ""
+        sub_sfx, sub_dom = subsumed_map[name]
+        notes = []
+        if dropped:
+            notes.append(f"水印剔除={dropped}")
+        if sub_sfx:
+            notes.append(f"后缀覆盖剔除={sub_sfx}")
+        if sub_dom:
+            notes.append(f"精确域名覆盖剔除={sub_dom}")
+        note = ("  " + " ".join(notes)) if notes else ""
         print(f"{name}.json  ({', '.join(summary)}){note}")
 
     for item in moved:
