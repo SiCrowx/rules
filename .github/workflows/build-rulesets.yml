@@ -52,10 +52,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p sing-box
+          # 编译产物统一放 sing-box/，rules/ 只保留源 JSON
+          rm -f rules/*.srs
           shopt -s nullglob
           for json_file in rules/*.json; do
-            sing-box rule-set compile --output "${json_file%.json}.srs" "$json_file"
-            echo "compiled ${json_file%.json}.srs"
+            name="$(basename "${json_file%.json}")"
+            sing-box rule-set compile --output "sing-box/${name}.srs" "$json_file"
+            echo "compiled sing-box/${name}.srs"
           done
 
       - name: Commit rule sets
@@ -64,7 +68,7 @@ jobs:
           set -euo pipefail
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add rules
+          git add -A rules sing-box
           if git diff --cached --quiet; then
             echo "no changes"
           else
