@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Sync Surge, Surfboard, and sing-box rule files.
+"""Sync sing-box rule sets from the canonical rule lists.
 
-The script accepts edits from any supported rule representation. In CI, pass a
-git-generated changed-files list so the edited files become authoritative for
-their rule family. Without changed files, the canonical rules/ files are used
-when present; otherwise the largest existing source is used to bootstrap.
+The script accepts edits from either representation (rules/*.list or
+sing-box/*.json). In CI, pass a git-generated changed-files list so the edited
+files become authoritative for their rule family. Without changed files, the
+canonical rules/ files are used when present.
 """
 
 from __future__ import annotations
@@ -14,13 +14,12 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
 JSON_RULE_KEYS = ("domain", "domain_suffix", "domain_keyword", "ip_cidr", "process_name")
 CASE_SENSITIVE_KINDS = {"process_name", "user_agent"}
+
 LIST_RULE_TO_KIND = {
     "DOMAIN": "domain",
     "DOMAIN-SUFFIX": "domain_suffix",
@@ -30,6 +29,7 @@ LIST_RULE_TO_KIND = {
     "PROCESS-NAME": "process_name",
     "USER-AGENT": "user_agent",
 }
+
 KIND_TO_LIST_RULE = {
     "domain": "DOMAIN",
     "domain_suffix": "DOMAIN-SUFFIX",
@@ -39,7 +39,6 @@ KIND_TO_LIST_RULE = {
 }
 
 CATEGORIES = ("proxy", "direct", "reject", "reject-plus")
-REGULAR_CATEGORIES = ("proxy", "direct", "reject")
 
 
 @dataclass(frozen=True)
@@ -158,15 +157,12 @@ def parse_sing_box_json(path: Path) -> RuleSet:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"{relpath(path)}: invalid JSON: {exc}") from exc
-
     if payload.get("version") != 3:
         raise ValueError(f"{relpath(path)}: expected sing-box rule-set version 3")
-
     result = RuleSet()
     rules = payload.get("rules")
     if not isinstance(rules, list):
         raise ValueError(f"{relpath(path)}: expected rules to be a list")
-
     supported = set(JSON_RULE_KEYS)
     for index, rule in enumerate(rules, 1):
         if not isinstance(rule, dict):
@@ -183,7 +179,9 @@ def parse_sing_box_json(path: Path) -> RuleSet:
                 raise ValueError(f"{relpath(path)}: {kind} in rule #{index} must be a list")
             for value in values:
                 if not isinstance(value, str):
-                    raise ValueError(f"{relpath(path)}: {kind} in rule #{index} contains a non-string value")
+                    raise ValueError(
+                        f"{relpath(path)}: {kind} in rule #{index} contains a non-string value"
+                    )
                 result.add(kind, value)
     return result
 
@@ -196,28 +194,22 @@ def parse_rule_source(path: Path, category: str) -> RuleSet:
     return parse_regular_list(path)
 
 
-def list_sources(category: str) -> list[Path]:
-    return [
-        ROOT / "rules" / f"{category}.list",
-        ROOT / "surge" / f"{category}.list",
-        ROOT / "surfboard" / f"{category}.list",
-    ]
+def list_source(category: str) -> Path:
+    return ROOT / "rules" / f"{category}.list"
 
 
 def json_source(category: str) -> Path | None:
-    if category == "proxy":
-        return ROOT / "sing-box" / "proxy.json"
-    if category == "direct":
-        return ROOT / "sing-box" / "direct.json"
+    if category in {"proxy", "direct"}:
+        return ROOT / "sing-box" / f"{category}.json"
     return None
 
 
 def changed_sources_for_category(category: str, changed: set[str]) -> list[RuleSet]:
     sources: list[RuleSet] = []
 
-    for path in list_sources(category):
-        if relpath(path) in changed and path.exists():
-            sources.append(parse_rule_source(path, category))
+    path = list_source(category)
+    if relpath(path) in changed and path.exists():
+        sources.append(parse_rule_source(path, category))
 
     json_path = json_source(category)
     if json_path and relpath(json_path) in changed and json_path.exists():
@@ -232,23 +224,21 @@ def changed_sources_for_category(category: str, changed: set[str]) -> list[RuleS
 
 
 def bootstrap_source_for_category(category: str) -> RuleSet:
-    canonical = ROOT / "rules" / f"{category}.list"
+    canonical = list_source(category)
     if canonical.exists():
         return parse_rule_source(canonical, category)
 
-    candidates = [path for path in list_sources(category) if path.exists()]
     json_path = json_source(category)
     if json_path and json_path.exists():
-        candidates.append(json_path)
+        return parse_sing_box_json(json_path)
 
-    if not candidates:
-        return RuleSet()
+    if category in {"reject", "reject-plus"}:
+        reject_path = ROOT / "sing-box" / "reject.json"
+        if reject_path.exists():
+            regular, domain_set = parse_sing_box_json(reject_path).split_reject_domains()
+            return regular if category == "reject" else domain_set
 
-    parsed = [(path, parse_rule_source(path, category)) for path in candidates]
-    parsed.sort(key=lambda item: len(item[1].entries), reverse=True)
-    source_path, source_rules = parsed[0]
-    print(f"bootstrap {category} from {relpath(source_path)} ({len(source_rules.entries)} entries)")
-    return source_rules
+    return RuleSet()
 
 
 def select_rules(category: str, changed: set[str]) -> RuleSet:
@@ -257,12 +247,17 @@ def select_rules(category: str, changed: set[str]) -> RuleSet:
         selected = RuleSet()
         for source in changed_sources:
             selected.extend(source)
-        print(f"sync {category} from {len(changed_sources)} changed source(s) ({len(selected.entries)} entries)")
+        print(
+            f"sync {category} from {len(changed_sources)} changed source(s) "
+            f"({len(selected.entries)} entries)"
+        )
         return selected
-    return bootstrap_source_for_category(category)
+    bootstrapped = bootstrap_source_for_category(category)
+    print(f"bootstrap {category} ({len(bootstrapped.entries)} entries)")
+    return bootstrapped
 
 
-def render_regular_list(rules: RuleSet) -> str:
+def render_list(rules: RuleSet) -> str:
     lines: list[str] = []
     for entry in rules.entries:
         if entry.kind == "ip_cidr":
@@ -275,15 +270,13 @@ def render_regular_list(rules: RuleSet) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def render_domain_set(rules: RuleSet) -> str:
+def render_domain_list(rules: RuleSet) -> str:
     lines: list[str] = []
     for entry in rules.entries:
         if entry.kind == "domain_suffix":
             lines.append(f".{entry.value}")
         elif entry.kind == "domain":
             lines.append(entry.value)
-        else:
-            continue
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -291,16 +284,24 @@ def render_sing_box_json(rules: RuleSet, label: str) -> str:
     compatible = rules.compatible_with_sing_box()
     omitted = len(rules.entries) - len(compatible.entries)
     if omitted:
-        print(f"warning: omitted {omitted} {label} entrie(s) unsupported by sing-box", file=sys.stderr)
-
+        print(
+            f"warning: omitted {omitted} {label} entrie(s) unsupported by sing-box",
+            file=sys.stderr,
+        )
     grouped: dict[str, list[str]] = {}
     for kind in JSON_RULE_KEYS:
         values = compatible.by_kind(kind)
         if values:
             grouped[kind] = values
-
     payload = {"version": 3, "rules": [grouped] if grouped else []}
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
+def combine_rule_sets(*sources: RuleSet) -> RuleSet:
+    combined = RuleSet()
+    for source in sources:
+        combined.extend(source)
+    return combined
 
 
 def write_if_changed(path: Path, content: str) -> bool:
@@ -312,35 +313,27 @@ def write_if_changed(path: Path, content: str) -> bool:
 
 
 def write_outputs(rule_sets: dict[str, RuleSet]) -> list[str]:
-    changed: list[str] = []
+    outputs: dict[Path, str] = {}
 
     for category in CATEGORIES:
-        content = render_domain_set(rule_sets[category]) if category == "reject-plus" else render_regular_list(rule_sets[category])
-        for path in list_sources(category):
-            if write_if_changed(path, content):
-                changed.append(relpath(path))
+        renderer = render_domain_list if category == "reject-plus" else render_list
+        outputs[list_source(category)] = renderer(rule_sets[category])
 
-    sing_box_outputs = {
-        ROOT / "sing-box" / "proxy.json": render_sing_box_json(rule_sets["proxy"], "proxy"),
-        ROOT / "sing-box" / "direct.json": render_sing_box_json(rule_sets["direct"], "direct"),
-        ROOT / "sing-box" / "reject.json": render_sing_box_json(combine_rule_sets(rule_sets["reject"], rule_sets["reject-plus"]), "reject"),
-    }
-    for path, content in sing_box_outputs.items():
+    outputs[ROOT / "sing-box" / "proxy.json"] = render_sing_box_json(rule_sets["proxy"], "proxy")
+    outputs[ROOT / "sing-box" / "direct.json"] = render_sing_box_json(rule_sets["direct"], "direct")
+    outputs[ROOT / "sing-box" / "reject.json"] = render_sing_box_json(
+        combine_rule_sets(rule_sets["reject"], rule_sets["reject-plus"]), "reject"
+    )
+
+    changed: list[str] = []
+    for path, content in outputs.items():
         if write_if_changed(path, content):
             changed.append(relpath(path))
-
     return changed
 
 
-def combine_rule_sets(*sources: RuleSet) -> RuleSet:
-    combined = RuleSet()
-    for source in sources:
-        combined.extend(source)
-    return combined
-
-
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Sync Surge, Surfboard, and sing-box rules.")
+    parser = argparse.ArgumentParser(description="Sync sing-box rule sets.")
     parser.add_argument(
         "--changed-files",
         type=Path,
@@ -354,7 +347,6 @@ def main() -> int:
     changed_files = load_changed_files(args.changed_files)
     rule_sets = {category: select_rules(category, changed_files) for category in CATEGORIES}
     updated = write_outputs(rule_sets)
-
     if updated:
         print("updated:")
         for path in updated:
