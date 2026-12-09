@@ -23,9 +23,9 @@ concurrency:
 
 jobs:
   build:
-    # ubuntu-24.04 是滚动标签：GitHub 每次更新镜像（如 20261207）都会自动生效，
+    # ubuntu-26.04 是滚动标签：GitHub 每次更新镜像（如 ubuntu26/20261207.23）自动生效，
     # 不需要也不可以钉具体构建号。
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # 容器同样是滚动的 ubuntu:devel，每次 job 拉最新 build。
     container: ubuntu:devel
     timeout-minutes: 30
@@ -40,7 +40,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             git curl jq python3 ca-certificates sudo
 
-      # 打印本次实际使用的 runner 镜像版本（GitHub 发布的 ubuntu24/YYYYMMDD）。
+      # 打印本次实际使用的 runner 镜像版本（GitHub 发布的 ubuntu26/YYYYMMDD）。
       # 这里只做检测和记录，runs-on 仍由上面的滚动标签自动指向最新版。
       - name: Detect runner image
         shell: bash
@@ -51,13 +51,13 @@ jobs:
           echo "host ImageOS=${ImageOS:-unknown} ImageVersion=${ImageVersion:-unknown}"
           command -v curl >/dev/null && command -v jq >/dev/null || {
             echo "curl/jq 不可用，跳过镜像版本检测"; exit 0; }
-          # runner-images 的 release 按平台分标签，这里只挑 ubuntu24 那条
+          # runner-images 的 release 按平台分标签，这里只挑 ubuntu26 那条
           tag="$(curl -fsSL \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/actions/runner-images/releases?per_page=30" \
-            | jq -r '[.[] | select(.draft | not) | .tag_name | select(startswith("ubuntu24/"))][0]')"
-          echo "latest published ubuntu24 image: ${tag}"
+            | jq -r '[.[] | select(.draft | not) | .tag_name | select(startswith("ubuntu26/"))][0]')"
+          echo "latest published ubuntu26 image: ${tag}"
 
       - name: Checkout repository
         uses: actions/checkout@v4
