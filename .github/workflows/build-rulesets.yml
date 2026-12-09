@@ -24,11 +24,26 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 滚动开发版 Ubuntu 容器；宿主仍用稳定 runner，保证 job 能正常调度
+    container: ubuntu:devel
     timeout-minutes: 30
 
     steps:
+      # ubuntu:devel 是裸镜像，checkout 前必须有 git
+      - name: Install base tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git curl jq python3 ca-certificates sudo
+
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Trust workspace
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Build rule sets from upstream
         run: python3 scripts/build_rulesets.py
