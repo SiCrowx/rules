@@ -31,6 +31,15 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      # ubuntu:devel 是裸镜像，checkout 前必须有 git
+      - name: Install base tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git curl jq python3 ca-certificates sudo
+
       # 打印本次实际使用的 runner 镜像版本（GitHub 发布的 ubuntu24/YYYYMMDD）。
       # 这里只做检测和记录，runs-on 仍由上面的滚动标签自动指向最新版。
       - name: Detect runner image
@@ -40,6 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "host ImageOS=${ImageOS:-unknown} ImageVersion=${ImageVersion:-unknown}"
+          command -v curl >/dev/null && command -v jq >/dev/null || {
+            echo "curl/jq 不可用，跳过镜像版本检测"; exit 0; }
           # runner-images 的 release 按平台分标签，这里只挑 ubuntu24 那条
           tag="$(curl -fsSL \
             -H "Authorization: Bearer $GH_TOKEN" \
@@ -47,15 +58,6 @@ jobs:
             "https://api.github.com/repos/actions/runner-images/releases?per_page=30" \
             | jq -r '[.[] | select(.draft | not) | .tag_name | select(startswith("ubuntu24/"))][0]')"
           echo "latest published ubuntu24 image: ${tag}"
-
-      # ubuntu:devel 是裸镜像，checkout 前必须有 git
-      - name: Install base tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            git curl jq python3 ca-certificates sudo
 
       - name: Checkout repository
         uses: actions/checkout@v4
