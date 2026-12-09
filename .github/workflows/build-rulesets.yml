@@ -23,12 +23,31 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    # 滚动开发版 Ubuntu 容器；宿主仍用稳定 runner，保证 job 能正常调度
+    # ubuntu-24.04 是滚动标签：GitHub 每次更新镜像（如 20261207）都会自动生效，
+    # 不需要也不可以钉具体构建号。
+    runs-on: ubuntu-24.04
+    # 容器同样是滚动的 ubuntu:devel，每次 job 拉最新 build。
     container: ubuntu:devel
     timeout-minutes: 30
 
     steps:
+      # 打印本次实际使用的 runner 镜像版本（GitHub 发布的 ubuntu24/YYYYMMDD）。
+      # 这里只做检测和记录，runs-on 仍由上面的滚动标签自动指向最新版。
+      - name: Detect runner image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "host ImageOS=${ImageOS:-unknown} ImageVersion=${ImageVersion:-unknown}"
+          # runner-images 的 release 按平台分标签，这里只挑 ubuntu24 那条
+          tag="$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/actions/runner-images/releases?per_page=30" \
+            | jq -r '[.[] | select(.draft | not) | .tag_name | select(startswith("ubuntu24/"))][0]')"
+          echo "latest published ubuntu24 image: ${tag}"
+
       # ubuntu:devel 是裸镜像，checkout 前必须有 git
       - name: Install base tools
         shell: bash
@@ -94,9 +113,10 @@ jobs:
       - name: Export v2fly text input
         run: python3 scripts/build_dat.py export --out "$RUNNER_TEMP/dat"
 
-      # 从 go.dev 官方接口取最新版本（含 beta/rc），出现更新的预发布版时自动采用。
-      # 直接下载官方 tarball，不依赖 setup-go 的版本清单，beta 版也能正常安装。
-      - name: Install latest Go toolchain (including beta/rc)
+      # 从 go.dev 官方接口取「最新开发版」：include=all 会把 beta/rc 也算进来，
+      # 接口按发布时间倒序，取第一条即当前最新的开发版本（例如 1.27.5）。
+      # 不钉版本号，上游一发布新预发布版，下一次运行自动跟上。
+      - name: Install latest Go toolchain (dev channel, incl. beta/rc)
         id: gotoolchain
         shell: bash
         run: |
