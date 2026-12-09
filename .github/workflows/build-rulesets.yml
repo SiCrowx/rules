@@ -79,10 +79,28 @@ jobs:
       - name: Export v2fly text input
         run: python3 scripts/build_dat.py export --out "$RUNNER_TEMP/dat"
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "stable"
+      # 从 go.dev 官方接口取最新版本（含 beta/rc），出现更新的预发布版时自动采用。
+      # 直接下载官方 tarball，不依赖 setup-go 的版本清单，beta 版也能正常安装。
+      - name: Install latest Go toolchain (including beta/rc)
+        id: gotoolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          payload="$(curl -fsSL --retry 3 'https://go.dev/dl/?mode=json&include=all')"
+          version="$(jq -r '.[0].version' <<<"$payload" | sed 's/^go//')"
+          stable="$(jq -r '.[0].stable' <<<"$payload")"
+          if [ -z "$version" ] || [ "$version" = "null" ]; then
+            echo "::error::无法获取 Go 工具链版本"
+            exit 1
+          fi
+          archive="go${version}.linux-amd64.tar.gz"
+          echo "Go toolchain: ${version} (stable=${stable})"
+          curl -fsSL --retry 3 -o "/tmp/${archive}" "https://go.dev/dl/${archive}"
+          sudo rm -rf /usr/local/go
+          sudo tar -C /usr/local -xzf "/tmp/${archive}"
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          /usr/local/go/bin/go version
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build v2fly dat files
         shell: bash
