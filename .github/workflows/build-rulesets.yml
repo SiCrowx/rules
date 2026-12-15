@@ -138,6 +138,18 @@ jobs:
       - name: Verify dat files
         run: python3 scripts/build_dat.py verify --dir honk
 
+      # honk 更新 geodata 时会抓 <url>.sha256sum，取第一段十六进制串比对。
+      # 没有这个文件，assets.geodata.checksum: true 会一直 404。
+      - name: Generate dat checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd honk
+          for f in geosite.dat geoip.dat; do
+            sha256sum "$f" > "$f.sha256sum"
+            cat "$f.sha256sum"
+          done
+
       - name: Commit rule sets
         shell: bash
         env:
